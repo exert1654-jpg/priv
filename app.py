@@ -13,6 +13,7 @@ import plotly.express as px
 import streamlit as st
 
 from datos import RUBROS, generar_demo, limpiar_datos, plantilla_excel_bytes
+from reporte import calcular_kpis, ui_reportes
 from tablero_utils import (a_excel_bytes, aplicar_mapeo, archivo_permitido,
                            leer_archivo, login, optimizar_memoria, ui_mapeador,
                            ui_productos_clavo)
@@ -172,36 +173,13 @@ if d.empty:
 # ----------------------------------------------------------------------------
 # KPIs
 # ----------------------------------------------------------------------------
-def calcular_kpis(x: pd.DataFrame) -> dict:
-    fact = float(x["Importe"].sum())
-    unid = float(x["Cantidad"].sum())
-
-    tickets = x["Comprobante"].nunique() if "Comprobante" in x.columns else 0
-    if tickets:
-        etiqueta_ticket = "Ticket promedio"
-    else:
-        tickets, etiqueta_ticket = len(x), "Venta promedio por renglón"
-    ticket = fact / tickets if tickets else 0.0
-
-    if tiene_costo and x["Ganancia"].notna().any():
-        con_costo = x[x["Ganancia"].notna()]
-        gan = float(con_costo["Ganancia"].sum())
-        base = float(con_costo["Importe"].sum())
-        margen = gan / base * 100 if base else 0.0
-    else:
-        margen = margen_manual
-        gan = fact * margen / 100
-    return {"fact": fact, "unid": unid, "ticket": ticket, "etq_ticket": etiqueta_ticket,
-            "gan": gan, "margen": margen}
-
-
 def delta(actual: float, previo):
     if previo is None or previo == 0:
         return None
     return f"{(actual - previo) / abs(previo) * 100:+.1f}% vs período anterior"
 
 
-k = calcular_kpis(d)
+k = calcular_kpis(d, margen_manual)
 
 dias_periodo = (fin - ini).days + 1
 prev_ini, prev_fin = ini - timedelta(days=dias_periodo), ini - timedelta(days=1)
@@ -209,7 +187,7 @@ kp = None
 if prev_ini >= fmin:
     dp = df_cat[(df_cat["Fecha"] >= pd.Timestamp(prev_ini)) & (df_cat["Fecha"] <= pd.Timestamp(prev_fin))]
     if not dp.empty:
-        kp = calcular_kpis(dp)
+        kp = calcular_kpis(dp, margen_manual)
 
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Facturación total", ars(k["fact"]), delta(k["fact"], kp and kp["fact"]))
@@ -220,8 +198,8 @@ if not tiene_costo:
     st.caption("La ganancia es una estimación con el margen de la barra lateral. "
                "Si tu archivo incluye costos, se calcula exacta.")
 
-tab_ventas, tab_prod, tab_stock, tab_clavo = st.tabs(
-    ["📈 Ventas", f"🏷️ {etq['items'].capitalize()}", "📦 Stock", "🧊 Productos clavo"])
+tab_ventas, tab_prod, tab_stock, tab_clavo, tab_rep = st.tabs(
+    ["📈 Ventas", f"🏷️ {etq['items'].capitalize()}", "📦 Stock", "🧊 Productos clavo", "📄 Reportes"])
 
 # ----------------------------------------------------------------------------
 # Ventas
@@ -323,6 +301,15 @@ with tab_stock:
 # ----------------------------------------------------------------------------
 with tab_clavo:
     ui_productos_clavo(df_cat)
+
+# ----------------------------------------------------------------------------
+# Reportes semanales en PDF (usa todos los datos, sin filtros de la barra lateral)
+# ----------------------------------------------------------------------------
+with tab_rep:
+    nombre_negocio = "Demostración" if es_demo else cliente["nombre"]
+    data_id = (f"demo::{rubro}" if fuente == "Datos de ejemplo"
+               else f"real::{st.session_state.get('firma')}")
+    ui_reportes(df, nombre_negocio, rubro, data_id, margen_manual)
 
 st.divider()
 st.caption("🔒 Tus datos se procesan solo mientras dura esta sesión y no se guardan en ningún servidor.")
